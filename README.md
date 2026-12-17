@@ -77,6 +77,31 @@ DSH web 里除命令面外还有一条**原生面板路径**：`src/panel/`（TS
 
 LLM 接入：DSH 内自动走宿主模型；独立 CLI 读 `OPENAI_API_KEY`（OpenAI 兼容接口，默认 DeepSeek），或 `--mock` 用脚本模式演示数据流（零成本）。
 
+## 真实数据层（astock，实验归档）
+
+旧数据链（akshare）有两个结构性问题：版本漂移（`akshare>=1.20` 声明、代码依赖 1.18 时代 API）与
+「点态快照当历史用」（`getSnapshot(date)` 只截断 bars，情绪/新闻/资金面仍是此刻最新 → 回测前视泄漏）。
+新增 `python/astock/` 真实数据层，按 [a-stock-data](https://github.com/simonlin1212/a-stock-data)
+（Apache-2.0）的端点语义直连腾讯 / 深交所 / 上交所 / 东财，不依赖 akshare 版本：
+
+```sh
+python3 scripts/build_astock_dataset.py --bars-start 2024-01-01 --breadth-days 60
+DJIUCAI_DATA_SOURCE=astock npm run cli -- predict
+```
+
+| 数据 | 历史 | PIT 口径 |
+|---|---|---|
+| 指数日线 / 交易日历 | ✅ | 收盘后 / 官方发布 |
+| 涨停·炸板·跌停·昨涨停 | ✅ | 15:30 后 |
+| 沪深官方两融 | ✅ | **T+1**（锚定日 D 只用 D-1） |
+| 沪市 ETF 份额 | ✅ | T+1（仅份额，无净值，只作 signals） |
+| 全市场龙虎榜 | ✅ | 盘后（非机构席位口径） |
+| 情绪热榜 / 新闻 | ❌ 点态 | 历史锚定日写 null，不注入实时值 |
+| 北向每日净买 | ⛔ 停披露 | 恒 null，不伪造 |
+
+数据集落在 `data/astock/`（manifest + calendar + bars + daily），每个字段带 `availableAt`；
+构建失败写 `null` + `errors`，不生成 mock 值。此分支只归档源码，不含本地数据集。东财涨停池的 `ut` 参数不入库；如有权使用该接口，可经 `DJIUCAI_EASTMONEY_UT` 提供。ETF 的可用时间约束和两融校验器的日期口径尚未验收，不应用此快照作生产数据源或据此声明回测无前视。
+
 ## 出网行为（必须写明，#28）
 
 | 组件 | 出网目标 | 用途 | 可否关闭 |

@@ -1,4 +1,6 @@
-akshare>=1.20
+akshare==1.20.34  # 旧链锁定：代码按该版本 API 编写；新链见 python/astock（不依赖 akshare）
 baostock
 pandas
+requests
+openpyxl  # 深交所两融 xlsx（astock 数据层）
 pytest

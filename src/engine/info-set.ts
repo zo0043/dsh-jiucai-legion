@@ -295,10 +295,14 @@ export function buildCommonBlock(snapshot: MarketSnapshot): string {
   // 情绪热度（数据流分析修复：两源量纲不同——雪球=关注均值、东财=榜单条目数，
   // 必须随数值标注量纲语义，防止跨源切换时 Agent 把「条目数 100」与「关注均值 35000」当成同尺度）
   const heatUnit = snapshot.sentiment.source === 'eastmoney' ? '榜单条目数' : '关注均值';
-  lines.push(
-    `情绪热度：${snapshot.sentiment.heatIndex}（${heatUnit}，来源 ${snapshot.sentiment.source}，截至 ${snapshot.sentiment.asOf}；` +
-      `跨源量纲不同，仅与同源前值比较）`,
-  );
+  if (snapshot.sentiment.heatIndex === null) {
+    lines.push('情绪热度：未知（该交易日无历史归档，未注入实时值以免前视泄漏）');
+  } else {
+    lines.push(
+      `情绪热度：${snapshot.sentiment.heatIndex}（${heatUnit}，来源 ${snapshot.sentiment.source}，截至 ${snapshot.sentiment.asOf ?? '未知'}；` +
+        `跨源量纲不同，仅与同源前值比较）`,
+    );
+  }
 
   // 资金面（#16 机构外生数据；数据流分析修复「采而不食」：两融/北向此前从未到达 Agent 信息集）
   // 按字段标注各自截至日（两融 T+1，#47）；北向 2024-08 起上游停披露 → 如实报「未披露」

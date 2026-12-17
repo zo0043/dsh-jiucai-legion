@@ -102,8 +102,9 @@ export interface Breadth {
 
 export interface SentimentInfo {
   source: 'xueqiu' | 'eastmoney';
-  heatIndex: number;
-  asOf: string;
+  /** 热度值；null = 该锚定日无历史归档（PIT 不可得，绝不注入「此刻」数据顶替） */
+  heatIndex: number | null;
+  asOf: string | null;
 }
 
 export interface NewsItem {

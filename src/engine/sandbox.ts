@@ -85,7 +85,7 @@ export async function runSandbox(deps: SandboxDeps): Promise<SandboxRunOutcome> 
     const daySnapshot: MarketSnapshot = {
       ...snap,
       tradeDate,
-      sentiment: { ...snap.sentiment, heatIndex: snap.sentiment.heatIndex * w },
+      sentiment: { ...snap.sentiment, heatIndex: snap.sentiment.heatIndex === null ? null : snap.sentiment.heatIndex * w },
       news: { items: snap.news.items.slice(0, Math.ceil(snap.news.items.length * w)), asOf: snap.news.asOf },
       breadth: decayBreadth(snap.breadth, w),
       legionBullPct,

@@ -12,6 +12,7 @@ degraded 汇总所有子源标注（需求 #24/#32 分级降级）。
 from __future__ import annotations
 
 import math
+import os
 from typing import Any, Optional
 
 from .breadth import get_breadth
@@ -22,8 +23,69 @@ from .institution import get_institution
 from .news import get_news
 from .sentiment import get_sentiment
 
+try:  # 真实 PIT 数据集（由 astock.builder 构建；缺目录时不影响 akshare 路径）
+    from ..astock import provider as astock_provider  # type: ignore[import-not-found]
+except Exception:  # noqa: BLE001 - 包外运行/未安装时降级
+    try:
+        from astock import provider as astock_provider  # type: ignore[import-not-found]
+    except Exception:  # noqa: BLE001
+        astock_provider = None  # type: ignore[assignment]
+
+DATA_SOURCE = os.environ.get("DJIUCAI_DATA_SOURCE", "akshare").strip().lower()
+
 #: 年化系数 sqrt(250)（需求 #45：250 交易日口径）
 ANNUALIZATION = math.sqrt(250.0)
+
+
+class PitUnavailableError(RuntimeError):
+    """历史锚定日没有完整 PIT 归档；拒绝用实时数据静默顶替（防前视泄漏）。"""
+
+
+def _snapshot_from_astock(index: str, date: Optional[str]) -> Optional[dict[str, Any]]:
+    """从 data/astock 真实数据集组装快照；未覆盖该日期返回 None。
+
+    实盘（date=None）：使用数据集最新一日 + 实时情绪/新闻（真实、当前，无历史泄漏）。
+    历史（date 指定）：情绪/新闻写 null 并标注 PIT_UNAVAILABLE，不用「此刻」数据顶替。
+    """
+    if astock_provider is None:
+        raise PitUnavailableError("astock provider 不可用（python/astock 未安装或导入失败）")
+    dates = astock_provider.available_dates()
+    if not dates:
+        return None
+    anchor = str(date) if date else dates[-1]
+    parts = astock_provider.snapshot_parts(index, anchor)
+    if parts is None:
+        return None
+    live = date is None
+    if live:
+        sentiment = get_sentiment()
+        news = get_news()
+        parts["sentiment"] = {
+            "source": sentiment["source"],
+            "heatIndex": sentiment["heatIndex"],
+            "asOf": sentiment["asOf"],
+        }
+        parts["news"] = {"items": news["items"], "asOf": news["asOf"]}
+        parts["degraded"] = [
+            f for f in parts["degraded"] if f.get("source") not in ("sentiment", "news")
+        ] + list(sentiment.get("degraded") or []) + list(news.get("degraded") or [])
+    bars = parts["bars"]
+    closes = [b["close"] for b in bars[-21:]]
+    vol = volatility20(closes)
+    if vol is None:
+        parts["degraded"].append(
+            {
+                "source": "volatility20",
+                "asOf": anchor,
+                "degraded": True,
+                "note": "收盘样本不足 21 个，无法计算 20 日年化波动率",
+            }
+        )
+    parts["volatility20"] = vol
+    parts["legionBullPct"] = None
+    parts["dataSource"] = "astock"
+    return parts
+
 
 
 def volatility20(closes: list[float]) -> Optional[float]:
@@ -53,6 +115,15 @@ def get_snapshot(index: str, date: Optional[str] = None, days: int = 250) -> dic
     :param date: 锚定交易日 'YYYY-MM-DD'；None=最近一根 bar 的日期（#46 盘中锚定最近收盘日）。
     :param days: 日线回补条数（首跑 250，需求 #45）。
     """
+    if DATA_SOURCE == "astock":
+        astock_snapshot = _snapshot_from_astock(index, date)
+        if astock_snapshot is None:
+            raise PitUnavailableError(
+                f"PIT_UNAVAILABLE: data/astock 没有覆盖 {date or '最新交易日'} 的真实归档；"
+                "拒绝用实时源静默顶替（防前视泄漏）。请先构建数据集：python -m astock.builder"
+            )
+        return astock_snapshot
+
     # 聚合级日缓存：同一交易日内的快照直接复用（akshare 全市场聚合分钟级且上游限流，#42 缓存降级）
     daily = get_daily_bars(index, days=days)
     bars: list[dict[str, Any]] = daily["bars"]

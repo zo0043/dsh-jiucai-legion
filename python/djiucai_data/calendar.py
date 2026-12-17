@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import Optional
 
 import akshare as ak
@@ -14,6 +15,17 @@ import pandas as pd
 from . import cache
 from ._common import make_degraded, today_sh
 from .retry import with_retry
+
+#: 数据源开关：akshare（默认）| astock（data/astock 真实数据集）
+DATA_SOURCE = os.environ.get("DJIUCAI_DATA_SOURCE", "akshare").strip().lower()
+
+try:  # 真实 PIT 数据集；导入失败不影响 akshare 路径
+    from ..astock import provider as astock_provider  # type: ignore[import-not-found]
+except Exception:  # noqa: BLE001
+    try:
+        from astock import provider as astock_provider  # type: ignore[import-not-found]
+    except Exception:  # noqa: BLE001
+        astock_provider = None  # type: ignore[assignment]
 
 OP = "calendar"
 
@@ -32,6 +44,10 @@ def get_calendar() -> tuple[list[str], list[dict]]:
     交易日列表为 "YYYY-MM-DD" 字符串升序（含历史与未来已知交易日）。
     主源失败 → 读缓存（degraded 标注缓存截至日）；缓存也无 → 空列表 + degraded。
     """
+    if DATA_SOURCE == "astock" and astock_provider is not None:
+        dataset_days = astock_provider.load_calendar()
+        if dataset_days:
+            return dataset_days, []
     degraded: list[dict] = []
     try:
         dates = _fetch_trade_dates()

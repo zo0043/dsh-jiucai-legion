@@ -13,6 +13,7 @@ from __future__ import annotations
 import contextlib
 import io
 import math
+import os
 from typing import Any, Optional, TypedDict
 
 import akshare as ak
@@ -22,6 +23,17 @@ from . import cache
 from ._common import make_degraded, today_sh
 from .calendar import get_calendar, latest_trade_date
 from .retry import with_retry
+
+#: 数据源开关：akshare（默认）| astock（data/astock 真实数据集，由 python/astock 构建）
+DATA_SOURCE = os.environ.get("DJIUCAI_DATA_SOURCE", "akshare").strip().lower()
+
+try:  # 真实 PIT 数据集；导入失败不影响 akshare 路径
+    from ..astock import provider as astock_provider  # type: ignore[import-not-found]
+except Exception:  # noqa: BLE001
+    try:
+        from astock import provider as astock_provider  # type: ignore[import-not-found]
+    except Exception:  # noqa: BLE001
+        astock_provider = None  # type: ignore[assignment]
 
 OP = "daily"
 
@@ -152,6 +164,16 @@ def get_daily_bars(index: str, days: int = 250) -> dict[str, Any]:
     """
     if index not in INDEX_SYMBOLS:
         raise ValueError(f"未知指数 {index}，可选：{sorted(INDEX_SYMBOLS)}")
+    if DATA_SOURCE == "astock" and astock_provider is not None:
+        dataset_bars = [b for b in astock_provider.load_bars(index) if isinstance(b, dict)]
+        if len(dataset_bars) >= 21:
+            window = dataset_bars[-days:]
+            return {
+                "bars": window,
+                "stale": False,  # 数据集是显式锚定的真实归档；新鲜度由调用方/回放模式判定
+                "asOf": window[-1]["date"],
+                "degraded": [],
+            }
     degraded: list[dict] = []
     fresh_bars: list[Bar] = []
     try:

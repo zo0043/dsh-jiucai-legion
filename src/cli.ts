@@ -29,7 +29,10 @@ function resolvePaths(cfg: typeof DEFAULT_CONFIG): { dataDir: string; pythonCwd:
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const cmd = args[0] ?? 'help';
-  const mock = args.includes('--mock');
+  const mockArg = args.includes('--mock');
+  // 明确禁止「无 key 自动回退 mock」：数据与推演都不得在用户不知情时变成演示数据。
+  const mockEnv = process.env['DJIUCAI_ALLOW_MOCK'] === '1';
+  const explicitMock = mockArg || mockEnv;
   const daysIdx = args.indexOf('--days');
   const days = daysIdx >= 0 ? Number(args[daysIdx + 1]) || 20 : 20;
   const eventIdx = args.indexOf('--event');
@@ -41,7 +44,13 @@ async function main(): Promise<void> {
   cfg.dataDir = dataDir;
   ensureDataDir(dataDir);
 
-  const llm = mock || !process.env['OPENAI_API_KEY'] ? new MockLlm() : new HttpLlm(cfg.modelId ?? 'deepseek-chat');
+  const hasKey = Boolean(process.env['OPENAI_API_KEY']);
+  if (!hasKey && !explicitMock && (cmd === 'predict' || cmd === 'sandbox' || cmd === 'wizard' || cmd === 'daily')) {
+    console.error('❌ 未配置 OPENAI_API_KEY：真实模拟需要模型。已拒绝自动回退 mock（需要演示请显式加 --mock 或 DJIUCAI_ALLOW_MOCK=1）。');
+    process.exitCode = 2;
+    return;
+  }
+  const llm = explicitMock || !hasKey ? new MockLlm() : new HttpLlm(cfg.modelId ?? 'deepseek-chat');
   if (llm instanceof MockLlm) {
     // 脚本模式：确定性多样输出（部分加仓/部分减仓/部分观望），演示完整数据流
     let i = 0;
@@ -68,9 +77,9 @@ async function main(): Promise<void> {
     ports,
     store,
     data: new DataClient(ports.proc, { pythonBin, cwd: pythonCwd, dataDir }),
-    mock: mock || !process.env['OPENAI_API_KEY'],
+    mock: explicitMock || !hasKey,
   };
-  if (bundle.mock === true && (cmd === 'predict' || cmd === 'sandbox' || cmd === 'wizard')) {
+  if (bundle.mock === true && (cmd === 'predict' || cmd === 'sandbox' || cmd === 'wizard' || cmd === 'daily')) {
     console.error('⚠ mock 模式（--mock 或未配置 OPENAI_API_KEY）：本次运行结果将标记 mock=true，不计入命中率统计（F21）');
   }
 
